@@ -1,0 +1,214 @@
+<html>
+<head>
+<title>LibroService.java</title>
+<meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+<style type="text/css">
+.s0 { color: #000080; font-weight: bold;}
+.s1 { color: #000000;}
+.s2 { color: #808080; font-style: italic;}
+.s3 { color: #008000; font-weight: bold;}
+.s4 { color: #0000ff;}
+</style>
+</head>
+<body bgcolor="#ffffff">
+<table CELLSPACING=0 CELLPADDING=5 COLS=1 WIDTH="100%" BGCOLOR="#c0c0c0" >
+<tr><td><center>
+<font face="Arial, Helvetica" color="#000000">
+LibroService.java</font>
+</center></td></tr></table>
+<pre><span class="s0">package </span>com.aluracursos.screenmatch.service;
+
+<span class="s0">import </span>com.aluracursos.screenmatch.entity.Autor;
+<span class="s0">import </span>com.aluracursos.screenmatch.entity.Categoria;
+<span class="s0">import </span>com.aluracursos.screenmatch.entity.LibroEntity;
+<span class="s0">import </span>com.aluracursos.screenmatch.repository.AutorRepository;
+<span class="s0">import </span>com.aluracursos.screenmatch.repository.CategoriaRepository;
+<span class="s0">import </span>com.aluracursos.screenmatch.repository.LibroRepository;
+<span class="s0">import </span>org.springframework.http.ResponseEntity;
+<span class="s0">import </span>org.springframework.stereotype.Service;
+<span class="s0">import </span>org.springframework.transaction.annotation.Transactional;
+<span class="s0">import </span>org.springframework.web.client.RestTemplate;
+
+<span class="s0">import </span>java.util.*;
+
+<span class="s2">/**</span>
+ <span class="s2">* Servicio central: CRUD + integración con Gutendex (https://gutendex.com/books).</span>
+ <span class="s2">* Nota: Gutendex no provee ISBN ni año de publicación; se rellenan como null si no hay datos.</span>
+ <span class="s2">*/</span>
+@Service
+<span class="s0">public class </span>LibroService {
+
+    <span class="s0">private final </span>LibroRepository libroRepository;
+    <span class="s0">private final </span>AutorRepository autorRepository;
+    <span class="s0">private final </span>CategoriaRepository categoriaRepository;
+    <span class="s0">private final </span>RestTemplate restTemplate = <span class="s0">new </span>RestTemplate();
+
+    <span class="s0">public </span>LibroService(LibroRepository libroRepository,
+                        AutorRepository autorRepository,
+                        CategoriaRepository categoriaRepository) {
+        <span class="s0">this</span>.libroRepository = libroRepository;
+        <span class="s0">this</span>.autorRepository = autorRepository;
+        <span class="s0">this</span>.categoriaRepository = categoriaRepository;
+    }
+
+    <span class="s2">// =================== CRUD ===================</span>
+    <span class="s0">public </span>List&lt;LibroEntity&gt; listar() {
+        <span class="s0">return </span>libroRepository.findAll();
+    }
+
+    <span class="s0">public </span>Optional&lt;LibroEntity&gt; obtener(Long id) {
+        <span class="s0">return </span>libroRepository.findById(id);
+    }
+
+    @Transactional
+    <span class="s0">public </span>LibroEntity crear(LibroEntity libro, Set&lt;String&gt; autores, String categoriaNombre) {
+        <span class="s0">if </span>(libroRepository.existsByTituloIgnoreCase(libro.getTitulo())) {
+            <span class="s2">// Si ya existe por título, devolvemos el existente</span>
+            <span class="s0">return </span>libroRepository.findByTituloIgnoreCase(libro.getTitulo()).get();
+        }
+        <span class="s2">// Autores</span>
+        Set&lt;Autor&gt; autoresEnt = <span class="s0">new </span>HashSet&lt;&gt;();
+        <span class="s0">if </span>(autores != <span class="s0">null</span>) {
+            <span class="s0">for </span>(String nom : autores) {
+                <span class="s0">if </span>(nom == <span class="s0">null </span>|| nom.isBlank()) <span class="s0">continue</span>;
+                Autor a = autorRepository.findByNombreIgnoreCase(nom.trim())
+                        .orElseGet(() -&gt; autorRepository.save(<span class="s0">new </span>Autor(nom.trim())));
+                autoresEnt.add(a);
+            }
+        }
+        libro.setAutores(autoresEnt);
+
+        <span class="s2">// Categoría</span>
+        <span class="s0">if </span>(categoriaNombre != <span class="s0">null </span>&amp;&amp; !categoriaNombre.isBlank()) {
+            Categoria cat = categoriaRepository.findByNombreIgnoreCase(categoriaNombre.trim())
+                    .orElseGet(() -&gt; categoriaRepository.save(<span class="s0">new </span>Categoria(categoriaNombre.trim())));
+            libro.setCategoria(cat);
+        }
+
+        <span class="s0">return </span>libroRepository.save(libro);
+    }
+
+    @Transactional
+    <span class="s0">public </span>LibroEntity actualizar(Long id, LibroEntity data, Set&lt;String&gt; autores, String categoriaNombre) {
+        LibroEntity l = libroRepository.findById(id)
+                .orElseThrow(() -&gt; <span class="s0">new </span>RuntimeException(<span class="s3">&quot;Libro no encontrado: &quot; </span>+ id));
+
+        <span class="s0">if </span>(data.getTitulo() != <span class="s0">null </span>&amp;&amp; !data.getTitulo().isBlank()) l.setTitulo(data.getTitulo());
+        <span class="s0">if </span>(data.getSubtitulo() != <span class="s0">null</span>) l.setSubtitulo(data.getSubtitulo());
+        <span class="s0">if </span>(data.getIsbn() != <span class="s0">null</span>) l.setIsbn(data.getIsbn());
+        <span class="s0">if </span>(data.getAnio() != <span class="s0">null</span>) l.setAnio(data.getAnio());
+
+        <span class="s0">if </span>(autores != <span class="s0">null</span>) {
+            Set&lt;Autor&gt; nuevos = <span class="s0">new </span>HashSet&lt;&gt;();
+            <span class="s0">for </span>(String nom : autores) {
+                <span class="s0">if </span>(nom == <span class="s0">null </span>|| nom.isBlank()) <span class="s0">continue</span>;
+                Autor a = autorRepository.findByNombreIgnoreCase(nom.trim())
+                        .orElseGet(() -&gt; autorRepository.save(<span class="s0">new </span>Autor(nom.trim())));
+                nuevos.add(a);
+            }
+            l.setAutores(nuevos);
+        }
+
+        <span class="s0">if </span>(categoriaNombre != <span class="s0">null</span>) {
+            <span class="s0">if </span>(categoriaNombre.isBlank()) {
+                l.setCategoria(<span class="s0">null</span>);
+            } <span class="s0">else </span>{
+                Categoria cat = categoriaRepository.findByNombreIgnoreCase(categoriaNombre.trim())
+                        .orElseGet(() -&gt; categoriaRepository.save(<span class="s0">new </span>Categoria(categoriaNombre.trim())));
+                l.setCategoria(cat);
+            }
+        }
+
+        <span class="s0">return </span>libroRepository.save(l);
+    }
+
+    <span class="s0">public void </span>eliminar(Long id) { libroRepository.deleteById(id); }
+
+    <span class="s0">public </span>List&lt;LibroEntity&gt; buscarPorTitulo(String titulo) {
+        <span class="s0">return </span>libroRepository.findByTituloContainingIgnoreCase(titulo);
+    }
+
+    <span class="s2">// =================== Consola helpers ===================</span>
+    @Transactional
+    <span class="s0">public void </span>agregarManual(String titulo, String subtitulo, String isbn, Integer anio,
+                              String autoresCsv, String categoriaNombre) {
+        Set&lt;String&gt; autores = <span class="s0">new </span>HashSet&lt;&gt;();
+        <span class="s0">if </span>(autoresCsv != <span class="s0">null </span>&amp;&amp; !autoresCsv.isBlank()) {
+            <span class="s0">for </span>(String a : autoresCsv.split(<span class="s3">&quot;,&quot;</span>)) autores.add(a.trim());
+        }
+        crear(<span class="s0">new </span>LibroEntity(titulo, subtitulo, isbn, anio), autores, categoriaNombre);
+    }
+
+    <span class="s2">// =================== Gutendex ===================</span>
+    <span class="s2">/**</span>
+     <span class="s2">* Actualiza desde Gutendex. Si query es null, trae la primera página genérica.</span>
+     <span class="s2">* Retorna la cantidad de libros guardados (nuevos).</span>
+     <span class="s2">*/</span>
+    @Transactional
+    <span class="s0">public int </span>actualizarDesdeGutendex(String query) {
+        String url = <span class="s3">&quot;https://gutendex.com/books&quot;</span>;
+        <span class="s0">if </span>(query != <span class="s0">null </span>&amp;&amp; !query.isBlank()) {
+            url += <span class="s3">&quot;?search=&quot; </span>+ query.replace(<span class="s3">&quot; &quot;</span>, <span class="s3">&quot;%20&quot;</span>);
+        }
+
+        ResponseEntity&lt;Map&gt; resp = restTemplate.getForEntity(url, Map.<span class="s0">class</span>);
+        <span class="s0">if </span>(!resp.getStatusCode().is2xxSuccessful() || resp.getBody() == <span class="s0">null</span>) {
+            <span class="s0">throw new </span>RuntimeException(<span class="s3">&quot;No se pudo consultar Gutendex&quot;</span>);
+        }
+
+        Object resultsObj = resp.getBody().get(<span class="s3">&quot;results&quot;</span>);
+        <span class="s0">if </span>(!(resultsObj <span class="s0">instanceof </span>List&lt;?&gt; results)) {
+            <span class="s0">return </span><span class="s4">0</span>;
+        }
+
+        <span class="s0">int </span>guardados = <span class="s4">0</span>;
+        <span class="s0">for </span>(Object o : results) {
+            <span class="s0">if </span>(!(o <span class="s0">instanceof </span>Map&lt;?, ?&gt; m)) <span class="s0">continue</span>;
+
+            String titulo = safeString(m.get(<span class="s3">&quot;title&quot;</span>));
+            <span class="s0">if </span>(titulo == <span class="s0">null </span>|| titulo.isBlank()) <span class="s0">continue</span>;
+
+            String subtitulo = safeString(m.get(<span class="s3">&quot;subtitle&quot;</span>)); <span class="s2">// suele venir null en Gutendex</span>
+            Integer anio = <span class="s0">null</span>; <span class="s2">// Gutendex no trae año de publicación de forma estándar</span>
+            String isbn = <span class="s0">null</span>;  <span class="s2">// Gutendex tampoco trae ISBN</span>
+
+            <span class="s2">// Autores</span>
+            Set&lt;String&gt; autores = <span class="s0">new </span>HashSet&lt;&gt;();
+            Object autoresObj = m.get(<span class="s3">&quot;authors&quot;</span>);
+            <span class="s0">if </span>(autoresObj <span class="s0">instanceof </span>List&lt;?&gt; la) {
+                <span class="s0">for </span>(Object a : la) {
+                    <span class="s0">if </span>(a <span class="s0">instanceof </span>Map&lt;?, ?&gt; am) {
+                        String nombre = safeString(am.get(<span class="s3">&quot;name&quot;</span>));
+                        <span class="s0">if </span>(nombre != <span class="s0">null </span>&amp;&amp; !nombre.isBlank()) autores.add(nombre);
+                    }
+                }
+            }
+
+            <span class="s2">// Categoría: usaremos el primer &quot;subject&quot; si existe; si no, primer &quot;bookshelf&quot;; si no, &quot;General&quot;</span>
+            String categoriaNombre = <span class="s3">&quot;General&quot;</span>;
+            Object subjectsObj = m.get(<span class="s3">&quot;subjects&quot;</span>);
+            <span class="s0">if </span>(subjectsObj <span class="s0">instanceof </span>List&lt;?&gt; ls &amp;&amp; !ls.isEmpty()) {
+                categoriaNombre = safeString(ls.get(<span class="s4">0</span>));
+            } <span class="s0">else </span>{
+                Object shelvesObj = m.get(<span class="s3">&quot;bookshelves&quot;</span>);
+                <span class="s0">if </span>(shelvesObj <span class="s0">instanceof </span>List&lt;?&gt; lb &amp;&amp; !lb.isEmpty()) {
+                    categoriaNombre = safeString(lb.get(<span class="s4">0</span>));
+                }
+            }
+            <span class="s0">if </span>(categoriaNombre == <span class="s0">null </span>|| categoriaNombre.isBlank()) categoriaNombre = <span class="s3">&quot;General&quot;</span>;
+
+            <span class="s0">boolean </span>existia = libroRepository.existsByTituloIgnoreCase(titulo);
+            crear(<span class="s0">new </span>LibroEntity(titulo, subtitulo, isbn, anio), autores, categoriaNombre);
+            <span class="s0">if </span>(!existia) guardados++;
+        }
+        <span class="s0">return </span>guardados;
+    }
+
+    <span class="s0">private </span>String safeString(Object o) {
+        <span class="s0">return </span>o == <span class="s0">null </span>? <span class="s0">null </span>: String.valueOf(o);
+    }
+}
+
+</pre>
+</body>
+</html>
